@@ -36,6 +36,72 @@ func TestMergeEnvReplacesDuplicateKeys(t *testing.T) {
 	}
 }
 
+func TestEnsureTempEnvFillsPartialPythonTempConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra []string
+		want  string
+	}{
+		{name: "TMPDIR", extra: []string{"TMPDIR=/chosen/tmp"}, want: "/chosen/tmp"},
+		{name: "TEMP", extra: []string{"TEMP=/chosen/temp"}, want: "/chosen/temp"},
+		{name: "TMP", extra: []string{"TMP=/chosen/tmponly"}, want: "/chosen/tmponly"},
+		{name: "mixed case", extra: []string{"tEmP=/chosen/mixed"}, want: "/chosen/mixed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := EnsureTempEnv(t.TempDir(), tc.extra)
+			values := map[string][]string{}
+			for _, kv := range got {
+				k, v, ok := strings.Cut(kv, "=")
+				if ok {
+					values[strings.ToUpper(k)] = append(values[strings.ToUpper(k)], v)
+				}
+			}
+			for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+				if len(values[key]) != 1 || values[key][0] != tc.want {
+					t.Errorf("%s values = %v, want one value %q", key, values[key], tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestEnsureTempEnvWithEmptyPartialValueFallsBackToWorkDir(t *testing.T) {
+	workDir := t.TempDir()
+	got := EnsureTempEnv(workDir, []string{"TMPDIR="})
+	wantDir, err := filepath.Abs(filepath.Join(workDir, ".tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string][]string{}
+	for _, kv := range got {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok {
+			values[strings.ToUpper(k)] = append(values[strings.ToUpper(k)], v)
+		}
+	}
+	for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+		if len(values[key]) != 1 || values[key][0] != wantDir {
+			t.Errorf("%s values = %v, want one value %q", key, values[key], wantDir)
+		}
+	}
+	if _, err := os.Stat(wantDir); err != nil {
+		t.Fatalf("fallback temp directory was not created: %v", err)
+	}
+}
+
+func TestEnsureTempEnvPreservesCompleteExplicitPythonTempConfiguration(t *testing.T) {
+	extra := []string{"TMPDIR=/one", "TEMP=/two", "TMP=/three", "CUSTOM=value"}
+	got := EnsureTempEnv(t.TempDir(), extra)
+	if len(got) != len(extra) {
+		t.Fatalf("EnsureTempEnv added entries to complete explicit config: %v", got)
+	}
+	for i := range extra {
+		if got[i] != extra[i] {
+			t.Fatalf("EnsureTempEnv changed explicit config: got %v, want %v", got, extra)
+		}
+	}
+}
+
 func TestBashIsolatesPerTaskTempDirFromHostAndSiblingTasks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell syntax")

@@ -41,6 +41,9 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 	if !strings.Contains(got, "中间产物输出规约") || !strings.Contains(got, "/data") {
 		t.Fatalf("plannerSystem missing code-owned artifact tail: %q", got)
 	}
+	if !strings.Contains(got, "本次规划的工作单元约束") || !strings.Contains(got, "一个主要目标") {
+		t.Fatalf("plannerSystem must keep the code-owned work-unit contract even with a custom prompt: %q", got)
+	}
 
 	// worker dual-text via {{if .ProxyAddr}} in a user template, plus the code tail:
 	// [B] trafficTool present only when RECORDING (caCert set — the MITM is on, so

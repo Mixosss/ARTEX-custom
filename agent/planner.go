@@ -345,9 +345,20 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 
 不重复、不硬凑；但目标未达成、又有未覆盖且更深的打法时，该派就派。简洁、聚焦、高效。`
 
+// plannerWorkUnitBlock is code-owned so database or user-edited planner prompts
+// cannot drop the execution-budget contract. It keeps each intent small enough
+// to checkpoint progress before one Worker run is interrupted.
+func plannerWorkUnitBlock() string {
+	return "\n\n**本次规划的工作单元约束（适用于所有意图）**：\n" +
+		"- 一条 intent 聚焦一个主要目标和一个可独立验收的阶段（例如侦察、验证或深入测试），写清本轮要交付的结果；每个阶段都包含必要的证据保存和事实写回。\n" +
+		"- 多个独立目标分别提交；不要把多个域名各自完整的多阶段流程打包给同一个 Worker。确需比较多个目标的单项检查可保留为一条意图，但要明确可在本轮预算内完成的范围。\n" +
+		"- 强依赖的后续阶段只在前置阶段写回 fact/finding 后再派；互不依赖的阶段可以按 add_intent 批量提交，但仍逐条保持单一目标、单一阶段。\n" +
+		"- 要求 Worker 边执行边写回已确认的资产、事实和漏洞，不要等到全部探测结束后才写。\n"
+}
+
 func plannerSystem(goal, dataDir, workDir string) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + artifactSpec(workDir)
+	return body + plannerWorkUnitBlock() + artifactSpec(workDir)
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution

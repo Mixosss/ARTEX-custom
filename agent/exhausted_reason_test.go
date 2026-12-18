@@ -30,6 +30,15 @@ func TestCompactIntentsSurfacesExhaustedReason(t *testing.T) {
 }
 
 // The store side: the reason has to survive in the node payload.
+func TestCompactIntentsSurfacesBlockedReason(t *testing.T) {
+	blocked := &db.Node{ID: 9, Kind: db.KindIntent, State: "blocked", BlockedReason: db.IntentBlockedLLMQuota,
+		Payload: json.RawMessage(`{"summary":"retry provider request"}`)}
+	out := compactIntents([]*db.Node{blocked}, nil, nil)
+	if len(out) != 1 || out[0]["blocked_reason"] != db.IntentBlockedLLMQuota {
+		t.Fatalf("blocked overview entry=%v, want blocked_reason=%q", out, db.IntentBlockedLLMQuota)
+	}
+}
+
 func TestSetIntentExhaustedReasonPersists(t *testing.T) {
 	d := testDB(t)
 	defer d.Close()

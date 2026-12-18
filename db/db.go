@@ -292,6 +292,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV3(); err != nil {
 		return fmt.Errorf("seed intercept rules v3: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV4(); err != nil {
+		return fmt.Errorf("seed intercept rules v4: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
@@ -609,7 +612,9 @@ ON CONFLICT DO NOTHING`,
 // suffix (/destroyAll was missed).
 //
 // Exported as a package const only so the seeded regex is unit-testable without a DB.
-const deleteEndpointPathPattern = `(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)`
+const legacyDeleteEndpointPathPatternV3 = `(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)`
+
+const deleteEndpointPathPattern = `(?i)https?://[^/\s"'?#]+/(?:[^?#\s"'<>]*/)*(?:delete|remove|unlink|erase|destroy)[-\w]*(?:[/?#"'\s]|$)|https?://[^/\s"'?#]+/(?:[^?#\s"'<>]*/)*del(?:[/?#"'\s]|$)`
 
 func (d *DB) seedDefaultInterceptRulesV3() error {
 	if v, _, _ := d.GetSetting("intercept_default_rules_v3"); v == "done" {
@@ -627,4 +632,25 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		return fmt.Errorf("rule %q: %w", name, err)
 	}
 	return d.SetSetting("intercept_default_rules_v3", "done")
+}
+
+// seedDefaultInterceptRulesV4 upgrades the existing broad V3 regex in place for
+// installations that already seeded it. Preserve user enablement and overrides.
+func (d *DB) seedDefaultInterceptRulesV4() error {
+	if v, _, _ := d.GetSetting("intercept_default_rules_v4"); v == "done" {
+		return nil
+	}
+	if err := d.seedDefaultInterceptRulesV4WithExec(d); err != nil {
+		return err
+	}
+	return d.SetSetting("intercept_default_rules_v4", "done")
+}
+
+func (d *DB) seedDefaultInterceptRulesV4WithExec(exec interface {
+	Exec(string, ...any) (sql.Result, error)
+}) error {
+	_, err := exec.Exec(`UPDATE intercept_rules SET pattern=$1, updated_at=now()
+WHERE name=$2 AND match_target='tool_input' AND match_type='regex' AND pattern=$3`,
+		deleteEndpointPathPattern, "[内置] 删除类接口路径", legacyDeleteEndpointPathPatternV3)
+	return err
 }

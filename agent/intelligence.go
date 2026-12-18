@@ -45,7 +45,7 @@ func (t *ToolSet) saveIntelligence(ctx context.Context, nodeID int64, in db.Inte
 	}
 	id, err := IntelligenceRecord(ctx, taskID, nodeID, t.worker, in)
 	if err == nil {
-		t.writes.Intelligence++
+		t.addWrites(WriteCounts{Intelligence: 1})
 	}
 	return id, err
 }

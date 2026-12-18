@@ -347,7 +347,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					}
 				}
 				results = append(results, result{Index: i, ID: id, Type: typ})
-				t.writes.Assets++
+				t.addWrites(WriteCounts{Assets: 1})
 				t.anchorOwner(id)
 				if taskID > 0 {
 					var sourceNodeID *int64

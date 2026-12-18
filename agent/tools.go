@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Autumn-27/artex/db"
 	acperm "github.com/Autumn-27/norma/permission"
@@ -25,6 +26,9 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 		m := map[string]any{"id": n.ID, "summary": p["summary"], "state": n.State}
 		if why, ok := p["exhausted_reason"].(string); ok && why != "" {
 			m["exhausted_reason"] = why // 试过但没跑完：告诉 planner 是步数、墙钟还是收尾打断
+		}
+		if n.BlockedReason != "" {
+			m["blocked_reason"] = n.BlockedReason
 		}
 		if n.Inherited {
 			m["source_task_id"] = n.SourceTaskID
@@ -76,6 +80,7 @@ type ToolSet struct {
 	ownerNode int64
 	GoalMet   bool
 	Reason    string
+	writesMu  sync.Mutex
 	writes    WriteCounts
 	// killWork, if set, terminates a running work by intent id (engine callback,
 	// wired by the planner). nil = the kill_work tool reports unavailable.
@@ -170,7 +175,20 @@ func (w WriteCounts) String() string {
 // Writes reports what this run wrote back, split by node kind (so the engine can
 // tell "explored but persisted nothing" apart from a completed intent, and log an
 // honest breakdown instead of calling assets/findings "facts").
-func (t *ToolSet) Writes() WriteCounts { return t.writes }
+func (t *ToolSet) addWrites(delta WriteCounts) {
+	t.writesMu.Lock()
+	t.writes.Facts += delta.Facts
+	t.writes.Assets += delta.Assets
+	t.writes.Findings += delta.Findings
+	t.writes.Intelligence += delta.Intelligence
+	t.writesMu.Unlock()
+}
+
+func (t *ToolSet) Writes() WriteCounts {
+	t.writesMu.Lock()
+	defer t.writesMu.Unlock()
+	return t.writes
+}
 
 func NewToolSet(ts *db.ExplorationStore, worker string) *ToolSet {
 	return &ToolSet{ts: ts, worker: worker}
@@ -425,16 +443,23 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	fr, _ := t.ts.Frontier(openIntentsCap) // priority DESC, id ASC —— 优先级最高的前 N 条；真实总数见 frontier_open
 	out["open_intents"] = compactIntents(fr, parentsOf, yieldsOf)
 	all, _ := t.ts.ListByKind(db.KindIntent, 300)
-	var running, recentDone []*db.Node
+	running, runningErr := t.ts.ListRunningIntents()
+	if runningErr != nil {
+		// Keep the last-resort truncated view when the dedicated state query fails.
+		for _, n := range all {
+			if n.State == "running" {
+				running = append(running, n)
+			}
+		}
+	}
+	var recentDone []*db.Node
 	for _, n := range all {
 		switch n.State {
-		case "running":
-			running = append(running, n)
 		case "done", "blocked", "exhausted":
 			if hidden(n.ID) {
 				continue // in a cold_digest and still cold — shown via cold_digests (§6.2)
 			}
-			recentDone = append(recentDone, n) // 最新在前（all 按 id 降序）；折叠的已剔除，输出时截最新 N
+			recentDone = append(recentDone, n) // newest first; folded out when rendering recent history
 		}
 	}
 	out["running_intents"] = compactIntents(running, parentsOf, yieldsOf)
@@ -1039,9 +1064,9 @@ type intentItem struct {
 }
 
 // addOneIntent 创建一条意图节点并连上游血缘，返回 id。
-// 约束：意图只能锚在已确认知识上——每个 parent_id 必须是已存在的 fact/finding
-// 节点（不能挂在别的意图/目标/提示上）。顶层全新方向留空 parent_ids，兜底连 origin fact。
-// 这样"每个意图都连到 fact 节点、且是发现驱动而非凭空规划"从创建路径上被强制。
+// parent_id 可以指向已确认的 fact/finding 或作为上游来源的历史 intent。
+// intent 上游会经 yields/derived_from 血缘展开到已确认知识；目标、提示等控制节点不作为锚点。
+// 顶层全新方向留空 parent_ids，兜底连 origin fact。
 func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if strings.TrimSpace(it.Summary) == "" {
 		return 0, fmt.Errorf("summary 不能为空")
@@ -1051,10 +1076,14 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	for _, pidv := range parents {
 		n, err := t.ts.GetNodeWithSources(pidv)
 		if err != nil || n == nil {
-			return 0, fmt.Errorf("parent_id %d 不存在于本任务或直接关联任务：parent_ids 必须是已存在的【事实(fact)/发现(finding)】节点 id；顶层全新方向请留空 parent_ids", pidv)
+			return 0, fmt.Errorf("parent_id %d 不存在于本任务或直接关联任务：parent_ids 必须是已存在的 fact/finding 或已结束的 intent 节点 id；顶层全新方向请留空 parent_ids", pidv)
 		}
-		if n.Kind != db.KindFact && n.Kind != db.KindFinding {
-			return 0, fmt.Errorf("parent_id %d 是 %q 节点，不能作为意图锚点：意图只能锚在已确认的【事实(fact)/发现(finding)】上，不能挂在意图/目标/提示上；顶层全新方向请留空 parent_ids", pidv, n.Kind)
+		if n.Kind == db.KindIntent {
+			if n.State == "open" || n.State == "running" || n.State == "paused" {
+				return 0, fmt.Errorf("parent_id %d 是仍在执行的意图，不能作为新意图上游；等待其产生 fact/finding，或先选择已结束的意图", pidv)
+			}
+		} else if n.Kind != db.KindFact && n.Kind != db.KindFinding {
+			return 0, fmt.Errorf("parent_id %d 是 %q 节点，意图上游只能是已确认的 fact/finding 或已结束的 intent；顶层全新方向请留空 parent_ids", pidv, n.Kind)
 		}
 	}
 	priority := it.Priority
@@ -1121,12 +1150,13 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 
 func (t *ToolSet) addIntent() actool.CoreTool {
 	return t.writeExpTool("add_intent", "生成【探索方向】写入 frontier，并连入探索链路。意图是开放的探索方向，不是固定类型——用 summary 一句话自由描述要探索/验证/利用什么。\n"+
-		"★优先批量：一轮筛出的多个新方向放进 intents 数组一次提交（比逐条调用省往返）。返回 ids 数组，与 intents 等长同序（失败项 id=0，详情见 errors）。单条则省略 intents 直接给顶层 summary。",
+		"★优先批量：一轮筛出的多个新方向放进 intents 数组一次提交（比逐条调用省往返）。返回 ids 数组，与 intents 等长同序（失败项 id=0，详情见 errors）。单条则省略 intents 直接给顶层 summary。\n"+
+		"工作量约束：每条意图聚焦一个主要目标和一个可独立验收的阶段，描述本轮交付物。不要把多个独立域名和整条多阶段流程打包给一个 Worker；互不依赖的目标分别提交，依赖前一步实际结果的后续阶段等待事实写回后再派。每个阶段都应包含事实、资产或证据的及时写回，写回贯穿执行过程。",
 		obj(map[string]any{
 			"intents":    map[string]any{"type": "array", "description": "【优先用这个】要新增的探索方向数组，按顺序处理。每个元素字段同下方顶层字段（summary/asset_ids/parent_ids/priority）。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
 			"summary":    str("[单条] 一句话描述这个探索方向：做什么+为什么。已写清方向即可，不依赖资产 id。"),
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "本方向要测试/攻击的【目标资产 id】（**尽量传**，0/1/多个；是 list_assets 返回的资产 id，不是探索节点 id）：这条探索方向针对哪些资产（站点/接口/参数/主机等）。只要方向围绕某些具体资产就务必传上——它是「这条探索打哪些目标」的结构化标记，用于覆盖去重、把意图连入资产链路。仅当纯全局侦察、确实没有具体目标资产时才留空。"},
-			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "上游锚点 id（可选，0/1/多个）：本方向由哪些【已确认的事实(fact)/发现(finding)】综合得出。**只能填已存在的 fact/finding 节点 id,不能填意图/目标/提示**——意图必须锚在已确认知识上,发现驱动而非凭空规划。多个事实共同产生一个新意图就传多个;顶层全新侦察方向请留空（会自动挂到任务起点 origin fact）。"},
+			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "上游节点 id（可选，0/1/多个）：可传已确认 fact/finding，或作为路线来源的已结束 intent；不能传仍在执行的 intent、goal、hint。多个事实/来源共同产生一个新意图就传多个；顶层全新侦察方向请留空（会自动挂到任务起点 origin fact）。"},
 			"priority":   intp("优先级 0-10，默认5"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
@@ -1171,6 +1201,13 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			out := map[string]any{"ids": ids}
 			if len(errs) > 0 {
 				out["errors"] = errs
+				if !createdAny {
+					// A fully rejected planner batch is a failed tool call, not a
+					// successful JSON response. The model must see the validation
+					// errors and correct the request instead of ending an empty round.
+					errorDetails, _ := json.Marshal(errs)
+					return actool.Errorf(fmt.Sprintf("add_intent 批量提交全部失败；请修正 parent_ids/summary/asset_ids 后重试：%s", errorDetails)), nil
+				}
 			}
 			return jsonResult(out)
 		})
@@ -1305,7 +1342,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		} else if t.notify != nil {
 			t.notify()
 		}
-		t.writes.Findings++
+		t.addWrites(WriteCounts{Findings: 1})
 		// Keep the first line's node-ID contract for existing reporter triggers.
 		for i := range recorded.Traffic.Bindings {
 			recorded.Traffic.Bindings[i].Snapshot.ReqHead = ""
@@ -1378,7 +1415,7 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if intent > 0 {
 		_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> fact
 	}
-	t.writes.Facts++
+	t.addWrites(WriteCounts{Facts: 1})
 	return id, nil
 }
 
@@ -2091,6 +2128,12 @@ func (t *ToolSet) listWorkerTraces() actool.CoreTool {
 					continue
 				}
 				item := map[string]any{"intent_id": n.ID, "summary": summary, "state": n.State}
+				if why, ok := p["exhausted_reason"].(string); ok && why != "" {
+					item["exhausted_reason"] = why
+				}
+				if n.BlockedReason != "" {
+					item["blocked_reason"] = n.BlockedReason
+				}
 				if n.Inherited {
 					inheritedMap(item, n.SourceTaskID)
 				}

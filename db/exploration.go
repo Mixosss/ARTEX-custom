@@ -1147,6 +1147,20 @@ ORDER BY priority DESC, id ASC LIMIT $2`, s.expID, limit)
 	return scanNodes(rows)
 }
 
+// ListRunningIntents returns every locally running intent, independent of the
+// recent history window used for completed intents in the Planner overview.
+// Direct-source intents are intentionally excluded: ListByKindWithSources filters
+// inherited non-terminal intents too, so the overview keeps only local work running.
+func (s *ExplorationStore) ListRunningIntents() ([]*Node, error) {
+	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='intent' AND state='running' ORDER BY id DESC`, s.expID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanNodes(rows)
+}
+
 // HasActiveIntent reports whether this exploration has any intent still in play
 // (state open OR running). Used to decide whether to kick the FIRST planner round:
 // a seeded task's intent may already have been claimed (open→running) by a worker

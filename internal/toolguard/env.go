@@ -77,28 +77,55 @@ func TempEnvForDir(dir string) []string {
 	}
 }
 
-// EnsureTempEnv returns extra unchanged if it already defines TMPDIR; otherwise
-// when workDir is non-empty it provisions <workDir>/.tmp and appends temp env
-// overrides so commands never fall back to a shared host /tmp directory.
+// EnsureTempEnv keeps a complete explicit Python temp configuration intact. If
+// only some standard temp variables are supplied, it fills the set from the
+// first configured value so Python and other runtimes use the same directory.
+// With no explicit temp variable, it provisions <workDir>/.tmp as before.
 func EnsureTempEnv(workDir string, extra []string) []string {
+	values := make(map[string]string, 3)
 	for _, kv := range extra {
-		k, _, ok := strings.Cut(kv, "=")
+		k, v, ok := strings.Cut(kv, "=")
 		if !ok {
 			continue
 		}
-		if strings.EqualFold(k, "TMPDIR") {
-			return extra
+		switch strings.ToUpper(k) {
+		case "TMPDIR", "TEMP", "TMP":
+			values[strings.ToUpper(k)] = v
 		}
 	}
-	workDir = strings.TrimSpace(workDir)
-	if workDir == "" {
+	if len(values) == 3 {
 		return extra
 	}
-	tmpDir := filepath.Join(workDir, ".tmp")
-	out := make([]string, 0, len(extra)+4)
-	out = append(out, extra...)
-	out = append(out, TempEnvForDir(tmpDir)...)
-	return out
+	value := values["TMPDIR"]
+	if value == "" {
+		value = values["TEMP"]
+	}
+	if value == "" {
+		value = values["TMP"]
+	}
+	if value == "" {
+		workDir = strings.TrimSpace(workDir)
+		if workDir == "" {
+			return extra
+		}
+		value = filepath.Join(workDir, ".tmp")
+	}
+	if len(values) == 0 {
+		return append(append([]string(nil), extra...), TempEnvForDir(value)...)
+	}
+	_ = os.MkdirAll(value, 0o755)
+	out := make([]string, 0, len(extra)+3)
+	for _, kv := range extra {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok {
+			switch strings.ToUpper(k) {
+			case "TMPDIR", "TEMP", "TMP":
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	return append(out, "TMPDIR="+value, "TEMP="+value, "TMP="+value)
 }
 
 // controlPlaneSecretEnv are infrastructure credentials the ARTEX control plane

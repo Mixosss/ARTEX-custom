@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-// 内置「删除类接口路径」规则匹配的是整个 tool_input JSON 串，因此用例直接以
-// JSON 形态给出，与 Interceptor 实际拿到的 subject 一致。
+// 内置删除路径规则扫描整个 tool_input JSON，但只对 URL authority 之后的路径命中。
 func TestDeleteEndpointPathPattern(t *testing.T) {
 	re := regexp.MustCompile(deleteEndpointPathPattern)
 
@@ -37,6 +36,10 @@ func TestDeleteEndpointPathPattern(t *testing.T) {
 		`{"command":"curl 'http://delete.example.com/'"}`, // 删除动词出现在域名而非路径
 		`{"command":"curl 'http://t.com/remote/status'"}`,
 		`{"command":"nmap -p80 10.0.0.1"}`,
+		`{"command":"cat /var/delete/status"}`,
+		`{"command":"grep -R 'remove' /etc/app"}`,
+		`{"command":"python -c 'open(\"/tmp/delete.log\").read()'"}`,
+		`{"command":"curl file:///tmp/delete/status"}`, // 本地文件 URL 不是 HTTP 端点
 	}
 	for _, s := range miss {
 		if re.MatchString(s) {

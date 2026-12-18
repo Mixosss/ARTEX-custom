@@ -323,6 +323,7 @@ func (e *Engine) StopTask(taskID string) {
 	e.deleting.Delete(taskID)
 	e.deleteMu.Unlock()
 }
+
 // cancelExec cancels a task's current per-task exec context (any in-flight
 // planner.Plan / worker.Execute), if present. Shared by Pause and the settle
 // sequence's hard-drain backstop.
@@ -354,6 +355,7 @@ func (e *Engine) Resume(t *Task) {
 	e.paused.Delete(t.ID)
 	t.Notify()
 }
+
 // execContextFor returns a live per-task context derived from parent, recreating
 // it if a prior pause cancelled it.
 func (e *Engine) execContextFor(parent context.Context, taskID string) context.Context {
@@ -886,6 +888,46 @@ func resetPlannerTimer(timer *time.Timer, d time.Duration) {
 	timer.Reset(d)
 }
 
+const (
+	plannerNoProgressRetryBase  = 2 * time.Second
+	plannerNoProgressRetryMax   = 30 * time.Second
+	plannerNoProgressRetryLimit = 3 // bounded recovery, then wait for heartbeat or a real event
+)
+
+// plannerNoProgressRetryDelay backs off repeated empty planner rounds without
+// waiting for the much longer heartbeat. A productive round resets the count.
+func addWriteCounts(a, b agent.WriteCounts) agent.WriteCounts {
+	return agent.WriteCounts{
+		Intelligence: a.Intelligence + b.Intelligence,
+		Facts:        a.Facts + b.Facts,
+		Assets:       a.Assets + b.Assets,
+		Findings:     a.Findings + b.Findings,
+	}
+}
+
+func plannerNoProgressRetryDelay(emptyRounds int) time.Duration {
+	if emptyRounds <= 0 {
+		return 0
+	}
+	delay := plannerNoProgressRetryBase
+	for round := 1; round < emptyRounds && delay < plannerNoProgressRetryMax; round++ {
+		delay *= 2
+	}
+	if delay > plannerNoProgressRetryMax {
+		return plannerNoProgressRetryMax
+	}
+	return delay
+}
+
+func stopPlannerTimer(timer *time.Timer) {
+	if timer != nil && !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+}
+
 func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	interval := plannerHeartbeatInterval(t)
 	// 心跳定时器在 loop 入口臂 = 从任务 start 计时:即使是跳过首轮 planner 的 seed 任务
@@ -893,39 +935,61 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	// 触发第一轮规划。之后每次唤醒(边沿/心跳)都重臂 = 距上次任意规划触发的时长。
 	heartbeat := time.NewTimer(interval)
 	defer heartbeat.Stop()
+	var noProgressRounds int
 
 	// runRound 跑一轮规划(含 debounce 合并 + 各 guard)。src 仅用于日志区分触发来源。
-	runRound := func(src string) {
+	// A successful planner completion without a goal transition or new active intent
+	// is a no-progress result, not an idle success. Recheck with bounded backoff so
+	// one empty LLM turn cannot strand the task until the 10-minute heartbeat.
+	// Returns (settledOrProductive, retry) so guard exits never keep scheduling retries.
+	runRound := func(src string) (bool, bool) {
 		// debounce: coalesce a burst of changes into one planning round
 		timer := time.NewTimer(e.debounce)
 	drain:
 		for {
 			select {
+			case <-ctx.Done():
+				stopPlannerTimer(timer)
+				return false, false
 			case <-t.notify:
 			case <-timer.C:
+				stopPlannerTimer(timer)
 				break drain
 			}
 		}
 		planner, _ := e.snapshotFor(t)
 		if planner == nil {
-			return // idle until LLM configured
+			return false, false // idle until LLM configured
 		}
 		if e.IsPaused(t.ID) {
-			return // user-paused: don't plan
+			return false, false // user-paused: don't plan
 		}
 		if e.IsDeleting(t.ID) {
-			return
+			return false, false
 		}
 		// terminal task (goals all met → done, or failed): the run is over. A
 		// resume/nudge — e.g. auto-resume of the active task on restart — must NOT
 		// re-plan (it would burn an LLM round and re-confirm a settled result).
 		if isTerminalStatus(t.lifecycleSnapshot().Status) {
-			return
+			return false, false
 		}
 		// 任务级超时收尾中:丢弃普通唤醒——worker 收尾写回、Resume 的 Notify 都不再
 		// 触发常规规划轮;终局那一轮由协调器(settleTask)直接驱动,不走这里。
 		if e.isSettling(t.ID) {
-			return
+			return false, false
+		}
+		if src == "no_progress_retry" {
+			// An external caller may have added work since this timer was armed.
+			// Re-read the persisted frontier so the recovery timer does not launch
+			// an unnecessary planning round while a Worker already has work.
+			active, err := t.Store.HasActiveIntent()
+			if err != nil {
+				log.Printf("[planner] task %s 重试前检查活动意图失败: %v", t.ID, err)
+				return false, false
+			}
+			if active {
+				return true, false
+			}
 		}
 		// goalless（人工直投）分支：任务已无 open 目标时 planner 不跑——跑了会重判
 		// met→cancelExec 杀掉用户经主 agent 直投的意图。是否结束改由 frontier 决定：
@@ -943,10 +1007,10 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 						Summary: "目标已全部达成，直投意图已执行完毕，任务结束"})
 				}
 			}
-			return // goalless 分支永不进入 planner.Plan
+			return false, false // goalless 分支永不进入 planner.Plan
 		}
 		if !e.beginTaskOperation(t.ID) {
-			return
+			return false, false
 		}
 		defer e.decInflight(t.ID)
 		if err := e.m.StartTaskRunSegment(t.ID); err != nil {
@@ -962,7 +1026,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		}
 		ectx := e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; 带任务 deadline
 		if ectx.Err() != nil || e.IsDeleting(t.ID) {
-			return
+			return false, false
 		}
 		log.Printf("[planner] task %s 规划中…(%s 触发)", t.ID, src)
 		// round marker: each Plan() is one planner round; emit a boundary so the
@@ -976,40 +1040,120 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		e.BeginLLMCall(t.ID)
 		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, emit)
 		e.EndLLMCall(t.ID)
-		switch {
-		case err != nil && ectx.Err() == nil:
+		if ectx.Err() != nil {
+			// Pause/kill/timeout cancelled this round. Never commit a late met
+			// flag collected before cancellation, or a new retry timer will stay
+			// alive while the task is paused/terminal.
+			log.Printf("[planner] task %s 规划已被取消: %v", t.ID, context.Cause(ectx))
+			e.touch(t.ID)
+			return false, false
+		}
+		if err != nil {
 			log.Printf("[planner] task %s 规划出错: %v", t.ID, err)
 			if e.proxyFailure != nil && isProxyFailure(err) {
 				e.proxyFailure(t.ID, err)
 			}
-		case met:
+			e.touch(t.ID)
+			return false, false
+		}
+		if met {
 			log.Printf("[planner] task %s 判定目标达成: %s", t.ID, reason)
-			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
-			if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
+			// 所有目标达成 → 守卫写入 done，避免覆盖已落地的超时/失败终态。
+			won, err := e.m.SetTaskStatusGuarded(t.ID, "done")
+			if err != nil {
 				log.Printf("[planner] task %s 标记完成落库失败: %v", t.ID, err)
 			}
-			// 任务已判完成 → 立刻取消在跑的 worker：它们手头的意图跑出来也没意义了。
-			// 下一轮 worker 循环撞终态门就不再领新意图;被取消的这批走下方"任务已完成"分支
-			// 归为 stopped(而非 blocked)。
-			e.cancelExec(t.ID, agent.AbortGoalMet)
-		default:
-			log.Printf("[planner] task %s 规划完成", t.ID)
+			if won {
+				// 任务已判完成 → 立刻取消在跑的 worker：它们手头的意图跑出来也没意义了。
+				e.cancelExec(t.ID, agent.AbortGoalMet)
+			}
+			e.touch(t.ID)
+			return false, false
 		}
+		active, activeErr := t.Store.HasActiveIntent()
+		if activeErr != nil {
+			log.Printf("[planner] task %s 规划后检查活动意图失败: %v", t.ID, activeErr)
+			e.touch(t.ID)
+			return false, false
+		}
+		if active {
+			if noProgressRounds > 0 {
+				log.Printf("[planner] task %s 恢复进展，清除空转退避 (之前连续 %d 轮)", t.ID, noProgressRounds)
+			}
+			log.Printf("[planner] task %s 规划完成，已有活动意图可供执行", t.ID)
+			e.touch(t.ID)
+			return true, false
+		}
+		open, openErr := t.Store.HasOpenGoal()
+		if openErr != nil {
+			log.Printf("[planner] task %s 规划后检查目标失败: %v", t.ID, openErr)
+			e.touch(t.ID)
+			return false, false
+		}
+		if !open {
+			// The goalless (human-directed) task has no automatic planning frontier.
+			// Its active intent writes already notify this loop; do not re-plan here.
+			log.Printf("[planner] task %s 无开放目标，等待人工直投意图", t.ID)
+			e.touch(t.ID)
+			return true, false
+		}
+		noProgressRounds++
 		e.touch(t.ID)
+		if noProgressRounds > plannerNoProgressRetryLimit {
+			log.Printf("[planner] task %s 连续 %d 轮无活动意图，快速恢复次数已用尽，等待普通心跳或新事件", t.ID, noProgressRounds)
+			e.emitActivity(t, db.Activity{Worker: "planner", Kind: "text",
+				Summary: "规划仍未产生可执行意图，已完成 3 次快速恢复，等待下一次心跳或新事件", IsError: true})
+			return false, false
+		}
+		delay := plannerNoProgressRetryDelay(noProgressRounds)
+		log.Printf("[planner] task %s 规划轮未生成活动意图且仍有开放目标，将在 %s 后重试 (连续空转 %d 轮)", t.ID, delay, noProgressRounds)
+		return false, true
 	}
 
+	var retryTimer *time.Timer
+	var retryC <-chan time.Time
+	scheduleRetry := func() {
+		stopPlannerTimer(retryTimer)
+		retryTimer = time.NewTimer(plannerNoProgressRetryDelay(noProgressRounds))
+		retryC = retryTimer.C
+	}
+	defer func() { stopPlannerTimer(retryTimer) }()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.notify:
-			runRound("edge") // worker 结束 / finding / kill / resume / seed 首轮
+			stopPlannerTimer(retryTimer)
+			retryTimer, retryC = nil, nil
+			progress, retry := runRound("edge") // worker 结束 / finding / kill / resume / seed 首轮
+			if progress || !retry {
+				noProgressRounds = 0
+			}
+			if retry {
+				scheduleRetry()
+			}
+			resetPlannerTimer(heartbeat, interval)
 		case <-heartbeat.C:
 			// 周期兜底:死锁兜底 + 唤醒去监督飞行中的 worker(steer/kill) + 周期复查。
-			runRound("heartbeat")
+			resetPlannerTimer(heartbeat, interval)
+			progress, retry := runRound("heartbeat")
+			if progress || !retry {
+				noProgressRounds = 0
+			}
+			if retry {
+				scheduleRetry()
+			}
+		case <-retryC:
+			retryTimer, retryC = nil, nil
+			progress, retry := runRound("no_progress_retry")
+			if progress || !retry {
+				noProgressRounds = 0
+			}
+			if retry {
+				scheduleRetry()
+			}
+			resetPlannerTimer(heartbeat, interval)
 		}
-		// 每次唤醒(边沿或心跳)后重臂心跳:任意规划触发都重算这段静置计时。
-		resetPlannerTimer(heartbeat, interval)
 	}
 }
 
@@ -1160,17 +1304,23 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	for attempt := 1; attempt <= maxRetries &&
 		retryableWorkerModelError(reason, err) &&
 		workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(t.ID) && !e.isSettling(t.ID); attempt++ {
-		log.Printf("[worker %s] task %s 意图 #%d model_error 收场，%v 后重试 (%d/%d)",
-			name, t.ID, intent.ID, retryBackoff, attempt, maxRetries)
+		previousWrites := wrote
+		log.Printf("[worker %s] task %s 意图 #%d model_error 收场，%v 后重试 (%d/%d)，此前已写回 %s",
+			name, t.ID, intent.ID, retryBackoff, attempt, maxRetries, previousWrites)
+		uid := intent.ID
+		e.emitActivity(t, db.Activity{NodeID: &uid, Worker: name, Kind: "text",
+			Summary: fmt.Sprintf("模型临时错误，准备重试同一意图；此前已写回 %s", previousWrites)})
 		if sleepCtx(workCtx, retryBackoff) {
 			break // 退避期间被取消（终止/暂停）→ 交给下方分支处理
 		}
 		e.BeginLLMCall(t.ID)
+		var retryWrites agent.WriteCounts
 		if hasChatMessage {
-			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
+			reason, retryWrites, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
 		} else {
-			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
+			reason, retryWrites, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
 		}
+		wrote = addWriteCounts(previousWrites, retryWrites)
 		e.EndLLMCall(t.ID)
 	}
 	// Capture kill state before detachWork cancels workCtx. kill = this work's

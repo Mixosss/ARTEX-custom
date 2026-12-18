@@ -145,7 +145,7 @@ func (w *Worker) SetRunTimeout(run time.Duration) {
 // settleWrapUpPrompt is injected by the SDK settlement phase when a worker hits its
 // turn/time budget: stop probing, write back what was found, then end with a
 // plain-text one-liner (which becomes this run's displayed result).
-const settleWrapUpPrompt = "你即将因预算耗尽被终止。不要再运行任何命令/探测。请依次：(1) 把你上面已识别但还没写回的内容逐条写回——新资产用 insert_assets、探索结论/事实用 record_fact、确认漏洞用 report_finding；(2) **最后单独用一句话纯文本**总结你做了什么、得到哪些关键结论（这句会作为本次运行的结果展示，务必输出）。"
+const settleWrapUpPrompt = "你即将因预算耗尽进入收尾阶段。不要再运行任何命令/探测，也不要先输出结束总结。只要上下文里已有已识别但尚未写回的真实发现，先用 insert_assets 保存新资产、record_fact 保存探索结论/事实、report_finding 保存已确认漏洞；至少完成必要的写回工具调用后再用一句话纯文本总结。若确实没有任何可写回内容，再直接说明本轮尚无可用结果。"
 
 func NewWorker(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int, extra ...actool.CoreTool) *Worker {
 	return &Worker{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, extraTools: extra}
@@ -312,16 +312,24 @@ func ensureTmpDir(root string) string {
 // cmdOutDir is the SDK large-tool-output spill dir under an agent's run dir.
 func cmdOutDir(dir string) string { return filepath.Join(dir, "cmd-output") }
 
-// workerBudgetBlock tells the worker how much wall clock this run has. The budget is
-// enforced by the SDK (MaxDuration) whether the model knows it or not: when it hits,
-// the run is cut and the intent ends exhausted. Workers that never see the number
-// spend their last turns on a long tool and reach the cut with nothing written back,
-// which is how half the intents of a task ended as "exhausted" with no usable result.
+// workerBudgetBlock tells the worker how much wall clock this run actually has.
+// The budget is enforced by the SDK (MaxDuration) whether the model knows it or
+// not. When it fires, the SDK enters settlement before terminating; reserve the
+// remaining time for incremental write-back instead of spending it all on tools.
 func workerBudgetBlock(budget time.Duration) string {
 	if budget <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("\n\nRUN BUDGET\nThis run has %d seconds of wall clock. Write a fact as soon as you confirm something: when the budget ends the run is cut mid-tool and anything not written is lost. Do not start a scan you cannot finish in that time.\n", int(budget.Seconds()))
+	return fmt.Sprintf("\n\nRUN BUDGET\nThis run has %d seconds of wall clock. Write a fact as soon as you confirm something and save confirmed assets with insert_assets; do not wait until the end. Before starting another long tool or expanding scope, checkpoint confirmed results with record_fact/report_finding/insert_assets. When the budget is reached Bash is hidden and only a bounded wrap-up remains. Do not start a scan you cannot finish in that time.\n", int(budget.Seconds()))
+}
+
+// workerStepBudgetBlock exposes the configured positive tool-turn limit. It is
+// code-owned so an edited worker prompt cannot hide the active limit.
+func workerStepBudgetBlock(maxTurns int) string {
+	if maxTurns <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n\nRUN STEP BUDGET\nThis run allows at most %d tool-use rounds before automatic wrap-up (one round may contain several tool calls; wrap-up turns are separate). Checkpoint confirmed results with insert_assets and record_fact as you go. Before approaching the limit, stop discovery and write back what you have; Bash is hidden during wrap-up.\n", maxTurns)
 }
 
 func workerSystem(proxyAddr, caCert, dataDir, runDir string, runBudget time.Duration) string {
@@ -472,7 +480,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	} else if tmpDir != "" {
 		bashEnv = append(bashEnv, toolguard.TempEnvForDir(tmpDir)...)
 	}
-	sysBody := workerSystem(sysProxyAddr, sysCACert, sysDataDir, displayRunDir, w.runTimeout)
+	tc := taskClockFrom(ctx)
+	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, w.runTimeout)
+	sysBody := workerSystem(sysProxyAddr, sysCACert, sysDataDir, displayRunDir, maxDur)
+	sysBody += workerStepBudgetBlock(w.maxTurns) // 实际步数限制；0 时保持不限制
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
 	}
@@ -497,9 +508,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	sysBody += "\n\n开始执行上面这条意图：只做它、只产生事实、assets、finding、做完即停。"
 	system, boundary := deferredSystem(sysBody, def)
-	// 任务级 deadline(经 ctx 注入)夹逼本 run 的墙钟预算 + 决定收尾词(见 taskclock.go)。
-	tc := taskClockFrom(ctx)
-	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, w.runTimeout)
+	// 任务级 deadline(经 ctx 注入)已在上方夹逼本 run 的墙钟预算，并用于决定收尾词。
 	settle := wrapupSettlement("worker", []string{"Bash"})
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
@@ -527,9 +536,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// Bash 子命令的 HTTP 默认走记录代理 + 信任其 CA（工具无需 -x/-k）。
 		BashEnv:    bashEnv,
 		WorkingDir: runDir,
-		// 墙钟预算,轮边界判,不打断半路;0 = 不限。有任务级 deadline 时夹逼到 min(自身预算,
-		// 距 deadline 剩余),让本 run 在任务到点时自然进收尾(见 taskclock.go)。
+		// 实际墙钟预算 min(自身预算, 距任务 deadline 剩余)；0=不限。到点后打断在跑工具，
+		// 保留存活上下文进入有界收尾，写回已确认结果(见 taskclock.go)。
 		MaxDuration: maxDur,
+		MaxTurns:    w.maxTurns, // 单次意图的步数上限；0 = 不主动限制，由墙钟和其他终止条件控制
 		// 命中预算(轮次 OR 时长)→ SDK 跑一轮收尾(隐藏 Bash),把已识别的写回,避免烂尾。
 		// clamped(被任务 deadline 夹逼)时用 PromptByReason:因超时=任务到点→任务超时词,
 		// 因步数=夹逼窗口内步数先耗尽→回落 per-run 词。非 clamped 维持纯 per-run。
