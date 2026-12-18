@@ -30,15 +30,15 @@ The current release is the `0.3.41-local-fix` prerelease. Real-model long-task e
 
 ## Download This Fork
 
-Download a platform build from the [0.3.41-local-fix Releases page](https://github.com/Mixosss/ARTEX-custom/releases/tag/0.3.41-local-fix):
+Download a platform build from the [latest fork release](https://github.com/Mixosss/ARTEX-custom/releases/latest). The current prerelease is tagged `0.3.41-local-fix`.
 
 | Platform | File |
 | --- | --- |
-| Windows x86-64 | [artex-windows-amd64.exe](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-windows-amd64.exe) |
-| Linux x86-64 | [artex-linux-amd64](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-linux-amd64) |
-| Complete verification bundle | [artex-0.3.41-local-fix.zip](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-0.3.41-local-fix.zip) |
+| Windows x86-64 | [artex-windows-amd64.exe](https://github.com/Mixosss/ARTEX-custom/releases/latest/download/artex-windows-amd64.exe) |
+| Linux x86-64 | [artex-linux-amd64](https://github.com/Mixosss/ARTEX-custom/releases/latest/download/artex-linux-amd64) |
+| Complete verification bundle | Open the [latest Release](https://github.com/Mixosss/ARTEX-custom/releases/latest) and choose the ZIP asset |
 
-Verify downloads with [SHA256SUMS](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/SHA256SUMS). On Linux, run `chmod +x artex-linux-amd64` after downloading. This is a prerelease intended for isolated evaluation. Read the [full release notes](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/RELEASE_NOTES.zh-CN.md) before deployment.
+Verify downloads with [SHA256SUMS from the latest Release](https://github.com/Mixosss/ARTEX-custom/releases/latest/download/SHA256SUMS). On Linux, run `chmod +x artex-linux-amd64` after downloading. This is a prerelease intended for isolated evaluation.
 
 ## Relationship to Upstream
 
@@ -139,41 +139,33 @@ The release workflow directly calls `demo.yml` because releases created with `GI
 
 ---
 
-## Upstream Installation Guide (For This Fork, Prefer the Release Builds)
+## Install This Fork
 
 > Requires **PostgreSQL**; autonomous exploration requires an **LLM** (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, configurable via environment variables or the UI).
 
-### Option 1: One-Click Install Script (Recommended)
+### Option 1: Build this fork with the one-click script (recommended)
+
+```bash
+git clone https://github.com/Mixosss/ARTEX-custom.git
+cd ARTEX-custom
+./install.sh --local
+```
+
+Choose an existing PostgreSQL database or let the script start PostgreSQL with Docker. The script creates a local `config.json`, builds from the checked-out fork source, and starts ARTEX. You need **Go >= 1.26**; Node.js/npm is also needed to embed the frontend. On first start, open **http://localhost:8787** and set the administrator password at `/setup`.
+
+You can also run `./install.sh` interactively and choose **Local run (build with Go)**. This path builds the fork checked out in the current directory.
+
+### Docker deployment
+
+The current `docker-compose.yml` and `install.sh --docker` default to upstream images `ruoji6/artex`, `ruoji6/artex-gateway`, and `ruoji6/artex-sandbox`. **Running the Docker one-click installer as-is deploys upstream images, not this fork.**
+
+To run this fork in Docker, first build and publish matching ARTEX, gateway, and sandbox images, then set `ARTEX_IMAGE`, `ARTEX_GATEWAY_IMAGE`, and `ARTEX_SANDBOX_IMAGE` in `.env` to your images. This fork currently publishes Linux/Windows amd64 binaries only, not fork-specific Docker images. Until those images are published, use `./install.sh --local`.
+
+Do not use this upstream clone command to obtain the fork source:
 
 ```bash
 git clone https://github.com/RuoJi6/ARTEX.git
-cd ARTEX
-./install.sh
 ```
-
-The script supports Docker deployment and local compilation:
-
-- **① Docker Deployment (Recommended)**: Uses `docker-compose.yml` (`postgres` + `docker-socket-proxy` + `artex` + `artex-gateway` TUN/netstack transparent gateway + dynamically spawned non-root `artex-sandbox` containers). Automatically populates `ARTEX_HOST_DATA_DIR`, `ARTEX_GATEWAY_TOKEN`, and a random `POSTGRES_PASSWORD`.
-- **② Local Build**: Choose database (existing PostgreSQL or spin one up with Docker) → generate `config.json` → compile single binary with embedded frontend → start.
-
-Non-interactive installation is also supported:
-```bash
-./install.sh --docker --yes
-```
-
-Once started, open **http://localhost:8787** (first visit redirects to `/setup` to set the administrator password).
-
-### Option 2: Docker Compose (Manual)
-
-```bash
-git clone https://github.com/RuoJi6/ARTEX.git
-cd ARTEX
-cp .env.example .env          # Set POSTGRES_PASSWORD, ARTEX_HOST_DATA_DIR, ARTEX_GATEWAY_TOKEN
-docker compose up -d          # Starts postgres + docker-socket-proxy + artex + artex-gateway
-# → http://localhost:8787
-```
-
-All images support `linux/amd64` and `linux/arm64`: `ruoji6/artex:<tag>` + `ruoji6/artex-gateway:<tag>` + `ruoji6/artex-sandbox:<tag>` (default `latest`).
 
 #### Memory & Process Protection
 
@@ -184,17 +176,18 @@ All images support `linux/amd64` and `linux/arm64`: `ruoji6/artex:<tag>` + `ruoj
 
 Remote MCP servers can use `http` (Streamable HTTP) or `sse` (legacy SSE) in System Settings. Legacy SSE endpoints typically establish an event stream via `GET /sse` and accept JSON-RPC requests at the returned `/message?sessionId=...` path; enter the `/sse` URL and set headers such as `Authorization=Bearer <token>`.
 
-### Option 3: Prebuilt Binaries (Releases)
+### Option 2: Download the Linux amd64 binary
 
-Download the archive for your platform from [Releases](https://github.com/RuoJi6/ARTEX/releases). Extracting gives `artex` + `start.sh` (`start.bat` on Windows) + `skills/` + `config.example.json`. Choose `linux-arm64` for Linux ARM64 (including ARM64 Kali) or `linux-amd64` for x86_64:
+Download `artex-linux-amd64` from the [latest fork release](https://github.com/Mixosss/ARTEX-custom/releases/latest). Prepare PostgreSQL and a local `config.json` using your existing deployment configuration. The Linux file in this Release is a standalone binary. It does not include an installer, `start.sh`, `skills/`, or `config.example.json`. To have the script create the config and build from the fork source, use `./install.sh --local` above.
 
 ```bash
-cp config.example.json config.json   # Configure database connection
-./start.sh                           # → http://localhost:8787
+chmod +x artex-linux-amd64
+./artex-linux-amd64 -h
 ```
 
-> Start ARTEX via `start.sh` / `start.bat` rather than running `./artex` directly. The supervisor script inspects the exit code to restart the process and is **required for [one-click in-app updates](#option-1-one-click-in-app-update-recommended)**. Running `./artex` directly will not auto-restart after staging an update.
-> Background daemon: `nohup ./start.sh >artex.log 2>&1 &`.
+Only Linux amd64 is currently published. There is no Linux ARM64 build.
+
+> The Linux file in this fork's Release is a standalone `artex-linux-amd64` binary, not the upstream zip package, and does not include `start.sh`. The upstream `start.sh` supervisor and in-app replacement flow therefore do not apply to this single-file download. For production, configure PostgreSQL, `config.json`, data, and skills, then run the program under your own process manager.
 
 ### Option 4: Build Single Binary from Source
 
@@ -248,7 +241,7 @@ Under **System Settings → System & Account → Backup & Migration**:
 
 Open **System Settings** (`/system/settings`) and use the **Version and Updates** card to check and install updates without logging into the server.
 
-Builds from this repository check the latest stable GitHub Release on `RuoJi6/ARTEX`, skipping drafts and pre-releases. Legacy upstream builds point to the original repository, so the first switch requires manually installing a build from this repository; subsequent higher semver releases can be upgraded directly in the UI. Pushing to `main` or pushing a tag without publishing a GitHub Release does not produce an installable update.
+The current fork binary's in-app updater still checks stable Releases from upstream `RuoJi6/ARTEX`; it does not check `Mixosss/ARTEX-custom`. This fork's current prerelease therefore cannot be installed through the in-app updater. To upgrade this fork, manually download a build from this repository's Releases and replace the program according to the fork release notes. Do not treat it as an upstream in-app update package.
 
 Clicking **Update** downloads the platform package → verifies `SHA256SUMS` → smoke-tests the new binary with `-h` → stages `artex.new` → exits so `start.sh` / `start.bat` restarts and swaps the binary. The UI automatically waits for the new version and refreshes.
 

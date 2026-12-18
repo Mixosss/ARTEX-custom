@@ -30,15 +30,15 @@
 
 ## 下载二开版
 
-从 [0.3.41-local-fix Releases](https://github.com/Mixosss/ARTEX-custom/releases/tag/0.3.41-local-fix) 下载对应平台程序：
+从[最新二开版 Releases](https://github.com/Mixosss/ARTEX-custom/releases/latest)下载对应平台程序。当前预发布标记为 `0.3.41-local-fix`。
 
 | 平台 | 文件 |
 | --- | --- |
-| Windows x86-64 | [artex-windows-amd64.exe](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-windows-amd64.exe) |
-| Linux x86-64 | [artex-linux-amd64](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-linux-amd64) |
-| 完整验证包 | [artex-0.3.41-local-fix.zip](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-0.3.41-local-fix.zip) |
+| Windows x86-64 | [artex-windows-amd64.exe](https://github.com/Mixosss/ARTEX-custom/releases/latest/download/artex-windows-amd64.exe) |
+| Linux x86-64 | [artex-linux-amd64](https://github.com/Mixosss/ARTEX-custom/releases/latest/download/artex-linux-amd64) |
+| 完整验证包 | 在[最新 Release](https://github.com/Mixosss/ARTEX-custom/releases/latest)中选择 ZIP |
 
-可用 [SHA256SUMS](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/SHA256SUMS) 校验程序。Linux 下载后运行 `chmod +x artex-linux-amd64`。该预发布版适合先在隔离环境灰度，使用前请阅读完整[发布说明](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/RELEASE_NOTES.zh-CN.md)。
+可用[最新 Release 的 SHA256SUMS](https://github.com/Mixosss/ARTEX-custom/releases/latest/download/SHA256SUMS)校验程序。Linux 下载后运行 `chmod +x artex-linux-amd64`。该预发布版适合先在隔离环境灰度。
 
 ## 与上游的关系
 
@@ -142,41 +142,33 @@ Demo 只运行 `web/` 前端，构建时启用 `NEXT_PUBLIC_MOCK=1`，不需要 
 
 ---
 
-## 上游安装方式（本分支请优先使用 Releases 构建）
+## 安装二开版
 
 > 依赖数据库 **PostgreSQL**；探索需配置 **LLM**（`ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY`，也可在 UI 里配）。
 
-### 方式一：一键安装脚本（推荐）
+### 方式一：使用本分支一键脚本进行本地编译（推荐）
+
+```bash
+git clone https://github.com/Mixosss/ARTEX-custom.git
+cd ARTEX-custom
+./install.sh --local
+```
+
+选择连接已有 PostgreSQL，或让脚本用 Docker 启动 PostgreSQL。随后脚本会生成本地 `config.json`，使用当前检出的二开源码编译并启动。需要 **Go >= 1.26**；如需内嵌前端，还需要 Node.js/npm。首次打开 **http://localhost:8787**，在 `/setup` 设置管理员密码。
+
+也可交互运行 `./install.sh` 后选择“本地运行（Go 编译）”。这条路径从当前目录源码构建，使用的是二开版本。
+
+### Docker 部署说明
+
+当前 `docker-compose.yml` 和 `install.sh --docker` 默认使用上游镜像 `ruoji6/artex`、`ruoji6/artex-gateway` 和 `ruoji6/artex-sandbox`。**直接执行 Docker 一键模式会运行上游镜像，不会自动使用本仓库的二开代码。**
+
+若要 Docker 运行二开版，需要先构建并发布与本分支源码匹配的 ARTEX、gateway 和 sandbox 镜像，再在 `.env` 中将 `ARTEX_IMAGE`、`ARTEX_GATEWAY_IMAGE`、`ARTEX_SANDBOX_IMAGE` 指向你自己的镜像。当前 Release 只提供 Linux/Windows amd64 主程序，没有发布二开 Docker 镜像。因此，在自有镜像发布完成前，请使用上面的 `--local` 路径。
+
+不要用以下上游克隆命令来获取二开源码：
 
 ```bash
 git clone https://github.com/RuoJi6/ARTEX.git
-cd ARTEX
-./install.sh
 ```
-
-脚本提供 Docker 部署与本地编译两种方式：
-
-- **① Docker 部署（推荐）**：对应 `docker-compose.yml`，包含 `postgres` + `docker-socket-proxy` + `artex` + `artex-gateway`（TUN/netstack 透明网关）+ 动态拉起的 `artex-sandbox` 非 root 沙箱容器。脚本会自动填写 `ARTEX_HOST_DATA_DIR`、`ARTEX_GATEWAY_TOKEN` 与随机 `POSTGRES_PASSWORD`。
-- **② 本地运行**：选数据库（连已有 / 用 Docker 起一个）→ 生成 `config.json` → `go` 编译内嵌单二进制 → 启动。
-
-也支持非交互参数直接安装：
-```bash
-./install.sh --docker --yes
-```
-
-装好后打开 **http://localhost:8787**（首次进入 `/setup` 设置管理员密码）。
-
-### 方式二：Docker Compose（手动）
-
-```bash
-git clone https://github.com/RuoJi6/ARTEX.git
-cd ARTEX
-cp .env.example .env          # 填 POSTGRES_PASSWORD、ARTEX_HOST_DATA_DIR、ARTEX_GATEWAY_TOKEN
-docker compose up -d          # 启动 postgres + docker-socket-proxy + artex + artex-gateway
-# → http://localhost:8787
-```
-
-镜像均支持 `linux/amd64` 与 `linux/arm64`：`ruoji6/artex:<tag>` + `ruoji6/artex-gateway:<tag>` + `ruoji6/artex-sandbox:<tag>`（默认 `latest`）。
 #### 内存与进程保护
 
 - **Compose 容器**：`artex` 默认最多使用 **4 GiB 内存、512 个进程/线程**，并禁用容器 swap；PostgreSQL 不受这两个上限限制。通过 `.env` 的 `ARTEX_MEMORY_LIMIT`、`ARTEX_PIDS_LIMIT` 调整。小内存 VPS 应调低内存上限，给宿主机、数据库和其他服务留出余量。更新 Compose 或 `.env` 后，运行 `docker compose up -d artex` 重建容器；只热更新程序不会改变容器限制。
@@ -189,17 +181,18 @@ docker compose up -d          # 启动 postgres + docker-socket-proxy + artex + 
 `/message?sessionId=...` 接收 JSON-RPC 请求；配置时将 URL 填为 `/sse`，请求头按
 `Authorization=Bearer <token>` 填写。
 
-### 方式三：下载预编译二进制（Releases）
+### 方式二：直接下载本分支 Linux amd64 二进制
 
-到本仓库的 [Releases](https://github.com/RuoJi6/ARTEX/releases) 下载对应平台的 zip，解压后得到 `artex` + `start.sh`（Windows 为 `start.bat`）+ `skills/` + `config.example.json`。Linux ARM64（包括 ARM64 Kali）选择 `linux-arm64`，x86_64 选择 `linux-amd64`：
+从[本分支最新 Release](https://github.com/Mixosss/ARTEX-custom/releases/latest)下载 `artex-linux-amd64`，然后按现有配置准备 PostgreSQL 和本地 `config.json`。本 Release 里的 Linux 文件是独立程序，不包含安装脚本、`start.sh`、`skills/` 或 `config.example.json`。若希望由脚本自动生成配置并从二开源码编译，请使用上面的 `./install.sh --local`。
 
 ```bash
-cp config.example.json config.json   # 填好 database 连接
-./start.sh                           # → http://localhost:8787
+chmod +x artex-linux-amd64
+./artex-linux-amd64 -h
 ```
 
-> 请用 `start.sh` / `start.bat` 启动，而不是直接跑 `./artex`。它是个守护脚本：程序退出后按退出码决定是否重新拉起，**页面上的[一键更新](#方式一页面一键更新推荐)靠它完成换装**。直接运行 `./artex` 时更新完就不会被拉起了。
-> 后台常驻：`nohup ./start.sh >artex.log 2>&1 &`。
+当前只发布 Linux amd64 二进制，没有 Linux ARM64 构建。
+
+> 本 Release 的 Linux 文件是单独的 `artex-linux-amd64`，不是上游 zip 安装包，不包含 `start.sh`。因此上游 README 中依赖 `start.sh` 的后台守护和页面一键替换流程不适用于这个单文件下载。生产部署建议使用你自己的进程管理器配置 PostgreSQL、`config.json`、data 与 skills 后启动程序。
 
 ### 方式四：从源码编译单二进制
 
@@ -253,7 +246,7 @@ ARTEX_TARGETS=linux/amd64,windows/amd64 ./build.sh --release
 
 在 **系统配置** 页（侧边栏「系统配置」→ `/system/settings`）的**版本与更新**卡片里，可以直接检查并安装新版本，无需登录服务器。
 
-本仓库构建的程序固定从 `RuoJi6/ARTEX` 的最新正式 GitHub Release 检查更新，跳过草稿和预发布版本。旧版官方程序仍指向原作者仓库，因此首次切换必须手动安装本仓库构建的程序；以后发布更高的三段式版本即可通过页面升级。仅推送 main 或 Git 标签但未发布 Release，不会产生可在线安装的新版本。
+当前二开程序的应用内更新检查仍固定查询上游 `RuoJi6/ARTEX` 的正式 Release，不会检查 `Mixosss/ARTEX-custom`。本仓库当前预发布版本因此不能通过应用内更新安装。升级本二开版时请从本仓库 Releases 手动下载并按本仓库发布说明替换程序；不要将其当作上游应用内更新包。
 
 点「更新」后：下载当前平台的发布包 → 比对 Release 的 `SHA256SUMS` → 用 `-h` 冒烟测试新二进制 → 暂存为 `artex.new` → 程序退出，由 `start.sh` / `start.bat` 重新拉起并完成换装。页面会自动等到新版本上线后刷新。
 
