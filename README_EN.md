@@ -1,8 +1,20 @@
 <div align="center">
 
-# ARTEX
+# ARTEX Custom
 
-AI Autonomous Penetration Testing System (Go Backend + Next.js Frontend)
+An independent development fork based on [RuoJi6/ARTEX](https://github.com/RuoJi6/ARTEX). AI Autonomous Penetration Testing System (Go Backend + Next.js Frontend).
+
+**This fork**: [Mixosss/ARTEX-custom](https://github.com/Mixosss/ARTEX-custom) · **Upstream**: [RuoJi6/ARTEX](https://github.com/RuoJi6/ARTEX)
+
+## Fork Changes
+
+- Fixed Worker `max_turns` not reaching the execution engine and strengthened checkpoint write-back during budget settlement.
+- Added Planner guidance to keep each intent within a focused, independently verifiable unit of work.
+- Bounded no-progress Planner recovery to three quick retries and rechecks active intents before retrying.
+- Preserved write-back counters across transient model retries and improved visibility into running intents and terminal reasons.
+- Fixed delete-endpoint rules matching local file paths and aligned partial Python temporary-directory settings.
+
+The current release is the `0.3.41-local-fix` prerelease. Real-model long-task end-to-end validation is still pending. See the [release notes](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/RELEASE_NOTES.zh-CN.md).
 
 [简体中文](README.md) | **English**
 
@@ -13,6 +25,24 @@ AI Autonomous Penetration Testing System (Go Backend + Next.js Frontend)
 </p>
 
 </div>
+
+---
+
+## Download This Fork
+
+Download a platform build from the [0.3.41-local-fix Releases page](https://github.com/Mixosss/ARTEX-custom/releases/tag/0.3.41-local-fix):
+
+| Platform | File |
+| --- | --- |
+| Windows x86-64 | [artex-windows-amd64.exe](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-windows-amd64.exe) |
+| Linux x86-64 | [artex-linux-amd64](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-linux-amd64) |
+| Complete verification bundle | [artex-0.3.41-local-fix.zip](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-0.3.41-local-fix.zip) |
+
+Verify downloads with [SHA256SUMS](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/SHA256SUMS). On Linux, run `chmod +x artex-linux-amd64` after downloading. This is a prerelease intended for isolated evaluation. Read the [full release notes](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/RELEASE_NOTES.zh-CN.md) before deployment.
+
+## Relationship to Upstream
+
+This repository is maintained by Mixosss and contains secondary development and release builds for this fork. It is not an official release of RuoJi6/ARTEX. Screenshots, demo links, branding, and the original installation documentation below are inherited from upstream; the Windows/Linux binaries in this repository's Releases correspond to this fork.
 
 ---
 

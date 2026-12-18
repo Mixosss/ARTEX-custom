@@ -1,8 +1,20 @@
 <div align="center">
 
-# ARTEX
+# ARTEX Custom
 
-AI 自主渗透测试系统（Go 后端 + Next.js 前端）
+基于 [RuoJi6/ARTEX](https://github.com/RuoJi6/ARTEX) 的独立二开分支。AI 自主渗透测试系统（Go 后端 + Next.js 前端）
+
+**本分支仓库**：[Mixosss/ARTEX-custom](https://github.com/Mixosss/ARTEX-custom) · **上游项目**：[RuoJi6/ARTEX](https://github.com/RuoJi6/ARTEX)
+
+## 本分支改动
+
+- 修复 Worker `max_turns` 未传入执行引擎的问题，并在预算收尾时优先写回已确认的事实、资产和漏洞。
+- 限制 Planner 生成的单条意图工作范围，避免单个 Worker 承担多个目标的完整多阶段链路。
+- Planner 无进展时最多快速恢复三次；重试前检查是否已有活动意图，避免长期空转和不必要的模型调用。
+- 保留模型临时错误重试期间的写回统计，补充运行意图、耗尽原因和拦截规则相关修复。
+- 修正删除接口规则误拦本地文件路径的问题，并统一部分 Python 临时目录环境变量。
+
+当前发布为 `0.3.41-local-fix` 预发布版本。尚未完成真实模型长任务端到端验证，详见[发布说明](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/RELEASE_NOTES.zh-CN.md)。
 
 **简体中文** | [English](README_EN.md)
 
@@ -13,6 +25,24 @@ AI 自主渗透测试系统（Go 后端 + Next.js 前端）
 </p>
 
 </div>
+
+---
+
+## 下载二开版
+
+从 [0.3.41-local-fix Releases](https://github.com/Mixosss/ARTEX-custom/releases/tag/0.3.41-local-fix) 下载对应平台程序：
+
+| 平台 | 文件 |
+| --- | --- |
+| Windows x86-64 | [artex-windows-amd64.exe](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-windows-amd64.exe) |
+| Linux x86-64 | [artex-linux-amd64](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-linux-amd64) |
+| 完整验证包 | [artex-0.3.41-local-fix.zip](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/artex-0.3.41-local-fix.zip) |
+
+可用 [SHA256SUMS](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/SHA256SUMS) 校验程序。Linux 下载后运行 `chmod +x artex-linux-amd64`。该预发布版适合先在隔离环境灰度，使用前请阅读完整[发布说明](https://github.com/Mixosss/ARTEX-custom/releases/download/0.3.41-local-fix/RELEASE_NOTES.zh-CN.md)。
+
+## 与上游的关系
+
+此仓库由 Mixosss 维护，包含 ARTEX 二次开发和本地发布构建，不代表上游 RuoJi6/ARTEX 的官方发布。上游项目的截图、演示、品牌和原始安装文档仍来自上游；本仓库 Release 提供的 Windows/Linux 构建对应本分支修复。
 
 ---
 
