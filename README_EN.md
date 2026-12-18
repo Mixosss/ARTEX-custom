@@ -46,7 +46,9 @@ This repository is maintained by Mixosss and contains secondary development and 
 
 ---
 
-> **ChainReactors Open Source Guardian Program**: Free CYBER AI security testing credits worth ¥30,000/month (3 months complimentary) for open-source infrastructure projects, with hands-on remediation assistance from our security team — zero-barrier support for the open-source community.
+> **Upstream acknowledgment**: The sponsorship information, screenshots, demo, product overview, and deployment guide below are inherited from [RuoJi6/ARTEX](https://github.com/RuoJi6/ARTEX). They describe the upstream project and community; they are not independently operated or provided by this fork.
+>
+> **ChainReactors Open Source Guardian Program (upstream information)**: Free CYBER AI security testing credits worth ¥30,000/month (3 months complimentary) for open-source infrastructure projects, with hands-on remediation assistance from the upstream security team.
 > Link: [chainreactors.ai/guardian](https://www.chainreactors.ai/guardian/)
 
 ## Screenshots
@@ -83,7 +85,11 @@ This repository is maintained by Mixosss and contains secondary development and 
 
 ---
 
-## Approval Record Details
+## Inherited Upstream Feature Documentation
+
+The sections below are retained from the upstream README and describe upstream ARTEX features and operational workflows. For this fork, use this repository's source and Releases as the authoritative version.
+
+### Approval Record Details
 
 Global **Approval Records**, per-task **Intercept Approvals**, and inline approval cards in chat all support expanding full call details. The layout draws inspiration from [AegisHook's CallDetail component](https://github.com/RuoJi6/AegisHook/blob/main/web/src/components/CallDetail.vue) while adopting ARTEX's native UI components and theme.
 
@@ -97,7 +103,7 @@ Import asset inventories directly from [ScopeSentry](https://github.com/Autumn-2
 
 ---
 
-## Deploying Your Own Online Demo (Auto-Updated on Releases)
+### Deploying Your Own Online Demo (Inherited Upstream Workflow)
 
 The demo runs only the `web/` frontend built with `NEXT_PUBLIC_MOCK=1`—no Go, PostgreSQL, or LLM keys required. The interface uses mock data and performs no real scanning.
 
@@ -133,7 +139,7 @@ The release workflow directly calls `demo.yml` because releases created with `GI
 
 ---
 
-## Installation
+## Upstream Installation Guide (For This Fork, Prefer the Release Builds)
 
 > Requires **PostgreSQL**; autonomous exploration requires an **LLM** (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, configurable via environment variables or the UI).
 

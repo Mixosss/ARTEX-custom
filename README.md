@@ -46,7 +46,9 @@
 
 ---
 
-> **链式反应「开源守护计划」**：免费为开源基础设施项目提供价值 3 万元/月的 CYBER AI 安全检测额度（赠送 3 个月），并由专业团队协助修复，零门槛服务开源社区。
+> **上游项目鸣谢**：以下赞助计划、截图、在线 Demo、产品功能介绍与部署指南沿用自 [RuoJi6/ARTEX](https://github.com/RuoJi6/ARTEX) 上游文档。它们介绍的是 ARTEX 产品与上游社区信息，不代表本二开分支独立提供或运营这些服务。
+>
+> **链式反应「开源守护计划」（上游信息）**：免费为开源基础设施项目提供价值 3 万元/月的 CYBER AI 安全检测额度（赠送 3 个月），并由专业团队协助修复，零门槛服务开源社区。
 > 链接：[chainreactors.ai/guardian](https://www.chainreactors.ai/guardian/)
 
 ## 截图预览
@@ -84,7 +86,11 @@
 
 ---
 
-## 审批记录详情
+## 上游功能文档（继承内容）
+
+以下页面从上游 README 保留，描述 ARTEX 上游已有的功能和运营设置。使用本二开版本时，请以本仓库代码和本仓库 Releases 为准。
+
+### 审批记录详情
 
 全局「审批记录」、任务内「拦截审批」及对话中的审批卡片均支持展开查看详情。展示结构参考
 [AegisHook 的审批详情组件](https://github.com/RuoJi6/AegisHook/blob/main/web/src/components/CallDetail.vue)，沿用 ARTEX 的组件和主题：
@@ -100,7 +106,7 @@
 
 ---
 
-## 部署自己的在线 Demo（随正式 Release 自动更新）
+### 部署自己的在线 Demo（上游工作流说明）
 
 Demo 只运行 `web/` 前端，构建时启用 `NEXT_PUBLIC_MOCK=1`，不需要 Go、PostgreSQL 或模型密钥。界面使用模拟数据，不执行真实扫描。
 
@@ -136,7 +142,7 @@ Demo 只运行 `web/` 前端，构建时启用 `NEXT_PUBLIC_MOCK=1`，不需要 
 
 ---
 
-## 安装
+## 上游安装方式（本分支请优先使用 Releases 构建）
 
 > 依赖数据库 **PostgreSQL**；探索需配置 **LLM**（`ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY`，也可在 UI 里配）。
 
